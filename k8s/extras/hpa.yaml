@@ -1,0 +1,18 @@
+# Optional autoscaling (needs: minikube addons enable metrics-server).
+# Apply with: kubectl apply -n dfs -f k8s/extras/hpa.yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: metadata
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: metadata
+  minReplicas: 2
+  maxReplicas: 5
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 200}

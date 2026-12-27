@@ -1,0 +1,8 @@
+-r services/auth/requirements.txt
+-r services/metadata/requirements.txt
+-r services/storage/requirements.txt
+-r services/registry/requirements.txt
+-r services/replication/requirements.txt
+pytest==9.2.0
+ruff==0.17.8
+httpx2==2.13.1

@@ -1,0 +1,146 @@
+# Local run:  docker compose up --build
+services:
+  auth-db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: app, POSTGRES_PASSWORD: demo-auth-db-password, POSTGRES_DB: auth}
+    healthcheck:
+      test: [CMD, pg_isready, -U, app, -d, auth]
+      interval: 3s
+      retries: 20
+  metadata-db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: app, POSTGRES_PASSWORD: demo-metadata-db-password, POSTGRES_DB: metadata}
+    healthcheck:
+      test: [CMD, pg_isready, -U, app, -d, metadata]
+      interval: 3s
+      retries: 20
+  registry-db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: app, POSTGRES_PASSWORD: demo-registry-db-password, POSTGRES_DB: registry}
+    healthcheck:
+      test: [CMD, pg_isready, -U, app, -d, registry]
+      interval: 3s
+      retries: 20
+  replication-db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: app, POSTGRES_PASSWORD: demo-replication-db-password, POSTGRES_DB: replication}
+    healthcheck:
+      test: [CMD, pg_isready, -U, app, -d, replication]
+      interval: 3s
+      retries: 20
+  auth:
+    build: {context: ., dockerfile: services/auth/Dockerfile}
+    image: ghcr.io/lojain-wael/parallel-and-distributed-systems/auth:${TAG:-latest}
+    ports: ["8001:8000"]
+    environment:
+      ACCESS_TOKEN_TTL_SECONDS: "3600"
+      REFRESH_TOKEN_TTL_DAYS: "7"
+      ADMIN_EMAIL: "admin@example.com"
+      DATABASE_URL: "postgresql+psycopg://app:demo-auth-db-password@auth-db:5432/auth"
+      JWT_SECRET: "demo-jwt-secret-change-me-at-least-32-bytes"
+    depends_on:
+      auth-db: {condition: service_healthy}
+    restart: unless-stopped
+  metadata:
+    build: {context: ., dockerfile: services/metadata/Dockerfile}
+    image: ghcr.io/lojain-wael/parallel-and-distributed-systems/metadata:${TAG:-latest}
+    ports: ["8002:8000"]
+    environment:
+      AUTH_URL: "http://auth:8000"
+      REGISTRY_URL: "http://registry:8000"
+      REPLICATION_URL: "http://replication:8000"
+      CHUNK_SIZE_BYTES: "1048576"
+      REPLICATION_FACTOR: "2"
+      MAX_FILE_BYTES: "209715200"
+      DATABASE_URL: "postgresql+psycopg://app:demo-metadata-db-password@metadata-db:5432/metadata"
+      INTERNAL_TOKEN: "demo-internal-token-change-me"
+    depends_on:
+      metadata-db: {condition: service_healthy}
+    restart: unless-stopped
+  registry:
+    build: {context: ., dockerfile: services/registry/Dockerfile}
+    image: ghcr.io/lojain-wael/parallel-and-distributed-systems/registry:${TAG:-latest}
+    ports: ["8003:8000"]
+    environment:
+      REPLICATION_URL: "http://replication:8000"
+      HEARTBEAT_TIMEOUT_SECONDS: "15"
+      DATABASE_URL: "postgresql+psycopg://app:demo-registry-db-password@registry-db:5432/registry"
+      INTERNAL_TOKEN: "demo-internal-token-change-me"
+    depends_on:
+      registry-db: {condition: service_healthy}
+    restart: unless-stopped
+  replication:
+    build: {context: ., dockerfile: services/replication/Dockerfile}
+    image: ghcr.io/lojain-wael/parallel-and-distributed-systems/replication:${TAG:-latest}
+    ports: ["8004:8000"]
+    environment:
+      REGISTRY_URL: "http://registry:8000"
+      METADATA_URL: "http://metadata:8000"
+      REPLICATION_FACTOR: "2"
+      RECONCILE_INTERVAL_SECONDS: "10"
+      MAX_TASK_ATTEMPTS: "5"
+      DATABASE_URL: "postgresql+psycopg://app:demo-replication-db-password@replication-db:5432/replication"
+      INTERNAL_TOKEN: "demo-internal-token-change-me"
+    depends_on:
+      replication-db: {condition: service_healthy}
+    restart: unless-stopped
+  storage-0:
+    build: {context: ., dockerfile: services/storage/Dockerfile}
+    image: ghcr.io/lojain-wael/parallel-and-distributed-systems/storage:${TAG:-latest}
+    ports: ["8010:8000"]
+    environment:
+      REGISTRY_URL: "http://registry:8000"
+      DATA_DIR: "/data"
+      HEARTBEAT_INTERVAL_SECONDS: "5"
+      MAX_CHUNK_BYTES: "8388608"
+      INTERNAL_TOKEN: "demo-internal-token-change-me"
+      NODE_NAME: "storage-0"
+      NODE_BASE_URL: "http://storage-0:8000"
+    volumes: ["storage-0-data:/data"]
+    restart: unless-stopped
+  storage-1:
+    build: {context: ., dockerfile: services/storage/Dockerfile}
+    image: ghcr.io/lojain-wael/parallel-and-distributed-systems/storage:${TAG:-latest}
+    ports: ["8011:8000"]
+    environment:
+      REGISTRY_URL: "http://registry:8000"
+      DATA_DIR: "/data"
+      HEARTBEAT_INTERVAL_SECONDS: "5"
+      MAX_CHUNK_BYTES: "8388608"
+      INTERNAL_TOKEN: "demo-internal-token-change-me"
+      NODE_NAME: "storage-1"
+      NODE_BASE_URL: "http://storage-1:8000"
+    volumes: ["storage-1-data:/data"]
+    restart: unless-stopped
+  storage-2:
+    build: {context: ., dockerfile: services/storage/Dockerfile}
+    image: ghcr.io/lojain-wael/parallel-and-distributed-systems/storage:${TAG:-latest}
+    ports: ["8012:8000"]
+    environment:
+      REGISTRY_URL: "http://registry:8000"
+      DATA_DIR: "/data"
+      HEARTBEAT_INTERVAL_SECONDS: "5"
+      MAX_CHUNK_BYTES: "8388608"
+      INTERNAL_TOKEN: "demo-internal-token-change-me"
+      NODE_NAME: "storage-2"
+      NODE_BASE_URL: "http://storage-2:8000"
+    volumes: ["storage-2-data:/data"]
+    restart: unless-stopped
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    volumes: ["./monitoring/prometheus-compose.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./k8s/monitoring/datasource.yaml:/etc/grafana/provisioning/datasources/datasource.yaml:ro
+      - ./k8s/monitoring/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./k8s/monitoring/dfs-dashboard.json:/var/lib/grafana/dashboards/dfs-dashboard.json:ro
+    ports: ["3000:3000"]
+volumes:
+  storage-0-data:
+  storage-1-data:
+  storage-2-data:

@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dfs
+resources:
+  - namespace.yaml
+  - auth/configmap.yaml
+  - auth/secret.yaml
+  - auth/service.yaml
+  - auth/database.yaml
+  - auth/deployment.yaml
+  - metadata/configmap.yaml
+  - metadata/secret.yaml
+  - metadata/service.yaml
+  - metadata/database.yaml
+  - metadata/deployment.yaml
+  - storage/configmap.yaml
+  - storage/secret.yaml
+  - storage/service.yaml
+  - storage/statefulset.yaml
+  - registry/configmap.yaml
+  - registry/secret.yaml
+  - registry/service.yaml
+  - registry/database.yaml
+  - registry/deployment.yaml
+  - replication/configmap.yaml
+  - replication/secret.yaml
+  - replication/service.yaml
+  - replication/database.yaml
+  - replication/deployment.yaml
+  - monitoring

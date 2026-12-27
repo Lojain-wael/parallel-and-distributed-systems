@@ -1,0 +1,7 @@
+fastapi==0.168.5
+uvicorn==0.58.0
+prometheus-client==0.27.0
+sqlalchemy==2.1.10
+psycopg[binary]==3.3.11
+httpx==0.29.0
+python-multipart==0.0.37

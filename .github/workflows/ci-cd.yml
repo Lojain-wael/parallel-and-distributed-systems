@@ -1,0 +1,181 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create release tags
+  packages: write   # push to GHCR
+
+concurrency:
+  group: ci-${{ github.ref }}
+
+env:
+  REGISTRY: ghcr.io/lojain-wael/parallel-and-distributed-systems
+  VERSION: v1.0.${{ github.run_number }}
+
+jobs:
+  lint:
+    name: 1. Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install ruff==0.17.8
+      - run: ruff check .
+
+  unit:
+    name: 2. Unit tests
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [auth, metadata, storage, registry, replication]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -v services/${{ matrix.service }}
+
+  integration:
+    name: 3. Integration tests
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-dev.txt
+      - run: docker compose up -d --build auth metadata registry replication storage-0 storage-1 storage-2
+      - name: Upload, download, node failure, re-replication
+        run: pytest -v tests/integration
+        env:
+          STOP_NODE_CMD: docker compose stop storage-2
+          START_NODE_CMD: docker compose start storage-2
+      - if: failure()
+        run: docker compose logs --tail=200
+
+  build:
+    name: 4-5. Build and push to GHCR
+    needs: integration
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [auth, metadata, storage, registry, replication]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ matrix.service }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+  deploy:
+    name: 6-7. Deploy to Minikube, smoke test, rollback
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-dev.txt
+      - uses: medyagh/setup-minikube@latest
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy the previous release (the new commit on the first run)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BASE=$(gh release view --json tagName -q .tagName 2>/dev/null || echo "${{ github.sha }}")
+          echo "Base version: $BASE"
+          for s in auth metadata storage registry replication; do
+            for tag in "$BASE" "${{ github.sha }}"; do
+              docker pull -q "$REGISTRY/$s:$tag"
+              minikube image load "$REGISTRY/$s:$tag"
+            done
+          done
+          kubectl kustomize k8s | sed -E "s#(image: $REGISTRY/[a-z]+):latest#\1:$BASE#" | kubectl apply -f -
+          for d in auth metadata registry replication; do kubectl -n dfs rollout status deploy/$d --timeout=300s; done
+          kubectl -n dfs rollout status statefulset/storage --timeout=300s
+
+      - name: Roll out the new version
+        id: rollout
+        run: |
+          for d in auth metadata registry replication; do
+            kubectl -n dfs set image deploy/$d $d=$REGISTRY/$d:${{ github.sha }}
+          done
+          kubectl -n dfs set image statefulset/storage storage=$REGISTRY/storage:${{ github.sha }}
+          for d in auth metadata registry replication; do kubectl -n dfs rollout status deploy/$d --timeout=300s; done
+          kubectl -n dfs rollout status statefulset/storage --timeout=300s
+
+      - name: Smoke test
+        id: smoke
+        run: |
+          bash scripts/port_forward.sh
+          python scripts/smoke_test.py
+
+      - name: Rollback (only when the rollout or smoke test failed)
+        if: failure() && (steps.rollout.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        run: |
+          for d in auth metadata registry replication; do kubectl -n dfs rollout undo deploy/$d || true; done
+          kubectl -n dfs rollout undo statefulset/storage || true
+          for d in auth metadata registry replication; do kubectl -n dfs rollout status deploy/$d --timeout=300s; done
+
+      - name: Rollback drill (deploy a broken image, then undo it)
+        run: |
+          kubectl -n dfs set image deploy/metadata metadata=$REGISTRY/metadata:broken-on-purpose
+          if kubectl -n dfs rollout status deploy/metadata --timeout=60s; then
+            echo "The broken release should not have rolled out"; exit 1
+          fi
+          kubectl -n dfs rollout undo deploy/metadata
+          kubectl -n dfs rollout status deploy/metadata --timeout=300s
+          kubectl -n dfs rollout history deploy/metadata
+          bash scripts/port_forward.sh
+          python scripts/smoke_test.py
+
+      - if: failure()
+        run: |
+          kubectl -n dfs get pods -o wide
+          kubectl -n dfs describe pods | tail -100
+          for a in auth metadata storage registry replication; do kubectl -n dfs logs -l app=$a --tail=50; done
+
+  release:
+    name: 8. Tag release
+    needs: deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag images with the version
+        run: |
+          for s in auth metadata storage registry replication; do
+            docker buildx imagetools create -t $REGISTRY/$s:$VERSION -t $REGISTRY/$s:latest $REGISTRY/$s:${{ github.sha }}
+          done
+      - name: Create git tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$VERSION" --target "${{ github.sha }}" --generate-notes
