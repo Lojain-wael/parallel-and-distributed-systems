@@ -52,8 +52,8 @@ step "Chaos: 2 s latency on storage-0"
 curl -s -X POST http://localhost:8010/chaos/latency -H "$TOKEN_HDR" -H 'Content-Type: application/json' -d '{"latency_ms":2000}' | json
 load 15
 
-step "Chaos: 50% error rate on storage-1 (downloads fall back to the other replica)"
-curl -s -X POST http://localhost:8011/chaos/error-rate -H "$TOKEN_HDR" -H 'Content-Type: application/json' -d '{"error_rate":0.5}' | json
+step "Chaos: 50% error rate on storage-0 (downloads fall back to the other replica)"
+curl -s -X POST http://localhost:8010/chaos/error-rate -H "$TOKEN_HDR" -H 'Content-Type: application/json' -d '{"error_rate":0.5}' | json
 load 30
 
 step "Clear chaos"

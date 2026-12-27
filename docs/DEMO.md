@@ -11,7 +11,7 @@ Before the session: `scripts/deploy_minikube.sh`, open Grafana at <http://localh
 | Auto re-replication | task list and file detail | every chunk back on 2 nodes, download matches |
 | Metrics spike | 100 downloads | request rate panel |
 | Chaos latency | 2 s on storage-0 | storage p95 latency panel |
-| Chaos error rate | 50% on storage-1 | error rate and injected faults panels |
+| Chaos error rate | 50% on storage-0 | error rate and injected faults panels |
 | Auto restart | kills the process in an auth pod | RESTARTS column goes up |
 | Readiness blocks traffic | stops auth-db | auth pods 0/1, endpoints empty |
 | Horizontal scaling | metadata 2 to 4 | new pods Ready |
